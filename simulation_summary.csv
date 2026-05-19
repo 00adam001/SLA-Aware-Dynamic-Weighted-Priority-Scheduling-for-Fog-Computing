@@ -1,0 +1,28 @@
+Metric,Value
+Area (m),415499 x 603023
+Zoo Core Fog Nodes,79
+Zoo Service Radius (km),150.0
+Micro-fog Access Nodes,110
+Micro-fog Radius (km),5.0
+Zoo-only Road Coverage (%),67.8
+Vehicles,20
+Simulation Steps,301
+Steps with Full Coverage,108
+Steps with Violations,193
+Total Vehicle Checks,6020
+Total Violations,296
+Coverage Rate (%),35.88
+Total Handovers,10
+Avg Handovers/Step,0.03
+Avg Handovers/Vehicle,1.1
+Most Handovers (Vehicle),Vehicle 2 (2)
+Total Requests,5355
+Accepted Requests,395
+Acceptance Rate (%),7.38
+Rejected (time),4960
+Rejected (CPU/queue),0
+Completed Requests,344
+Deadline Satisfaction (%),100.00
+Avg E2E Delay (steps),16.82
+Avg Queueing Delay (steps),11.68
+Avg Processing Delay (steps),4.78

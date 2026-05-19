@@ -1,0 +1,10 @@
+# Python virtual environment
+.venv/
+
+# OSMnx HTTP cache (auto-regenerated)
+cache/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*.pyo
