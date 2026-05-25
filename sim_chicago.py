@@ -6,15 +6,20 @@ Primary = nearest in-range node.  Backups = next closest in-range nodes.
 Handover recorded when the primary node changes.
 """
 
+import os
+import csv
+from datetime import datetime
 import numpy as np
 import pandas as pd
 import osmnx as ox
 import matplotlib
-matplotlib.use('Agg')
+matplotlib.use('Agg')  # headless — each run writes files into runs/<timestamp>/
+import imageio_ffmpeg
+matplotlib.rcParams['animation.ffmpeg_path'] = imageio_ffmpeg.get_ffmpeg_exe()
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 import matplotlib.lines as mlines
-from matplotlib.animation import FuncAnimation, PillowWriter
+from matplotlib.animation import FuncAnimation, FFMpegWriter
 from matplotlib.collections import LineCollection
 from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
@@ -23,6 +28,11 @@ sys.path.insert(0, '.')
 
 np.random.seed(42)
 
+# ── Per-run output directory ──────────────────────────────────────────
+RUN_DIR = os.path.join('runs', datetime.now().strftime('%Y-%m-%d_%H-%M-%S'))
+os.makedirs(RUN_DIR, exist_ok=True)
+print(f'Run output directory: {RUN_DIR}')
+
 # ── Parameters ────────────────────────────────────────────────────────
 N_VEHICLES        = 50
 SPEED_MIN_KMH     = 50.0
@@ -30,8 +40,8 @@ SPEED_MAX_KMH     = 100.0
 COVERAGE_RADIUS_M = 2000.0
 K_PATHS           = 3           # simultaneous fog-node connections per vehicle (3–5)
 SIM_SECONDS       = 20.0
-DT                = 0.5         # seconds per simulation step
-FPS               = 4           # animation playback fps
+DT                = 0.0667      # ~1/15 s per simulation step (smooth motion)
+FPS               = 15          # real-time playback (DT * FPS ~= 1.0)
 ROAD_SAMPLE_M     = 150.0
 GRID_STEP_M       = 400.0
 N_MANUAL_MAX      = 12
@@ -220,14 +230,17 @@ vehicles = [Vehicle() for _ in range(N_VEHICLES)]
 for v in vehicles:
     v.update_connection()
 
-n_steps         = int(SIM_SECONDS / DT)
-cov_pct_log     = []
-avg_conn_log    = []               # avg active connections per step
-primary_ho      = np.zeros(N_VEHICLES, dtype=int)   # primary handovers per vehicle
-soft_ho         = np.zeros(N_VEHICLES, dtype=int)   # backup-set changes per vehicle
-prev_primary    = np.array([v.fog_idx     for v in vehicles])
-prev_backups    = [set(v.backup_idxs)     for v in vehicles]
-frames          = []               # (lats, lons, primary_fogs, backup_fogs, covered, n_active)
+n_steps             = int(SIM_SECONDS / DT)
+cov_pct_log         = []
+avg_conn_log        = []           # avg active connections per step
+primary_ho          = np.zeros(N_VEHICLES, dtype=int)   # primary handovers per vehicle
+soft_ho             = np.zeros(N_VEHICLES, dtype=int)   # backup-set changes per vehicle
+primary_ho_per_step = []           # count of primary handovers in this step
+soft_ho_per_step    = []           # count of soft handovers in this step
+handover_events     = []           # (step, vehicle_id, from_fog, to_fog)
+prev_primary        = np.array([v.fog_idx     for v in vehicles])
+prev_backups        = [set(v.backup_idxs)     for v in vehicles]
+frames              = []           # (lats, lons, primary_fogs, backup_fogs, covered, n_active)
 
 print(f'Running {SIM_SECONDS}s simulation ({n_steps} steps, K_PATHS={K_PATHS})...')
 for step in range(n_steps):
@@ -245,11 +258,17 @@ for step in range(n_steps):
     # Primary handover: primary node changed while vehicle is covered
     p_changed = (fogs != prev_primary) & covered
     primary_ho += p_changed.astype(int)
+    primary_ho_per_step.append(int(p_changed.sum()))
+    for i in np.where(p_changed)[0]:
+        handover_events.append((step, int(i), int(prev_primary[i]), int(fogs[i])))
 
     # Soft handover: backup set changed (but primary may be same)
+    soft_count = 0
     for i, v in enumerate(vehicles):
         if set(backups[i]) != prev_backups[i]:
             soft_ho[i] += 1
+            soft_count += 1
+    soft_ho_per_step.append(soft_count)
 
     prev_primary = fogs.copy()
     prev_backups = [set(b) for b in backups]
@@ -320,7 +339,15 @@ for t in draw_order:
             color=color, linewidth=lw, alpha=0.65, zorder=1,
             solid_capstyle='round')
 
-# Fog nodes (static)
+# Fog nodes (static) — orange coverage disk behind every node, then markers on top.
+r_lon = COVERAGE_RADIUS_M / m_per_lon
+r_lat = COVERAGE_RADIUS_M / m_per_lat
+for lo, la in zip(fog_lons, fog_lats):
+    ax.add_patch(patches.Ellipse(
+        (lo, la), width=2 * r_lon, height=2 * r_lat,
+        facecolor='#ff9900', alpha=0.18,
+        edgecolor='#e65c00', linewidth=0.4, zorder=2))
+
 ax.scatter(sel_lons, sel_lats,
            s=10, c='#1565c0', marker='o', alpha=0.7, zorder=5, edgecolors='none')
 ax.scatter(manual_lons, manual_lats,
@@ -373,6 +400,8 @@ leg = [
                   markersize=6, label=f'OpenCelliD fog node ({n_ocid_fog})'),
     mlines.Line2D([], [], marker='D', color='w', markerfacecolor='#cc0000',
                   markersize=7, label=f'Manual gap node ({len(manual_lats)})'),
+    patches.Patch(facecolor='#ff9900', alpha=0.5, edgecolor='#e65c00',
+                  label=f'Fog coverage  r = {COVERAGE_RADIUS_M/1000:.1f} km'),
     mlines.Line2D([], [], marker='o', color='w', markerfacecolor='#00cc44',
                   markersize=7, label='Vehicle (connected)'),
     mlines.Line2D([], [], marker='o', color='w', markerfacecolor='#ff2200',
@@ -416,14 +445,72 @@ def update(frame_idx):
 
     return veh_sc, primary_lc, backup_lc, info_box
 
-print(f'Rendering {len(frames)} frames at {FPS} fps...')
+# ── 7. Write CSV logs ─────────────────────────────────────────────────
+print('\nWriting CSV logs...')
+
+step_log_path     = os.path.join(RUN_DIR, 'step_log.csv')
+handover_log_path = os.path.join(RUN_DIR, 'handover_log.csv')
+summary_path      = os.path.join(RUN_DIR, 'summary.csv')
+
+with open(step_log_path, 'w', newline='') as f:
+    w = csv.writer(f)
+    w.writerow(['step', 'time_s', 'coverage_pct', 'avg_connections',
+                'primary_handovers_step', 'soft_handovers_step'])
+    for i in range(n_steps):
+        w.writerow([i, f'{(i + 1) * DT:.3f}',
+                    f'{cov_pct_log[i]:.2f}',
+                    f'{avg_conn_log[i]:.3f}',
+                    primary_ho_per_step[i],
+                    soft_ho_per_step[i]])
+print(f'  {step_log_path}  ({n_steps} rows)')
+
+with open(handover_log_path, 'w', newline='') as f:
+    w = csv.writer(f)
+    w.writerow(['step', 'time_s', 'vehicle_id', 'from_fog', 'to_fog'])
+    for (step, vid, src, dst) in handover_events:
+        w.writerow([step, f'{(step + 1) * DT:.3f}', vid, src, dst])
+print(f'  {handover_log_path}  ({len(handover_events)} events)')
+
+with open(summary_path, 'w', newline='') as f:
+    w = csv.writer(f)
+    w.writerow(['metric', 'value'])
+    w.writerow(['region', 'Chicago'])
+    w.writerow(['n_vehicles', N_VEHICLES])
+    w.writerow(['k_paths', K_PATHS])
+    w.writerow(['coverage_radius_m', COVERAGE_RADIUS_M])
+    w.writerow(['vehicle_speed_kmh_min', SPEED_MIN_KMH])
+    w.writerow(['vehicle_speed_kmh_max', SPEED_MAX_KMH])
+    w.writerow(['sim_seconds', SIM_SECONDS])
+    w.writerow(['dt_s', DT])
+    w.writerow(['n_steps', n_steps])
+    w.writerow(['fps_playback', FPS])
+    w.writerow(['n_fog_nodes_total', len(fog_lats)])
+    w.writerow(['n_fog_nodes_opencellid', n_ocid_fog])
+    w.writerow(['n_fog_nodes_manual', len(manual_lats)])
+    w.writerow(['avg_coverage_pct', f'{np.mean(cov_pct_log):.2f}'])
+    w.writerow(['min_coverage_pct', f'{np.min(cov_pct_log):.2f}'])
+    w.writerow(['avg_connections_per_vehicle', f'{np.mean(avg_conn_log):.3f}'])
+    w.writerow(['min_connections_per_vehicle', f'{np.min(avg_conn_log):.3f}'])
+    w.writerow(['total_primary_handovers', int(primary_ho.sum())])
+    w.writerow(['total_soft_handovers',    int(soft_ho.sum())])
+    w.writerow(['primary_handovers_per_vehicle', f'{primary_ho.mean():.2f}'])
+    w.writerow(['soft_handovers_per_vehicle',    f'{soft_ho.mean():.2f}'])
+print(f'  {summary_path}')
+
+# ── 8. Save animation as MP4 (ffmpeg via imageio-ffmpeg) ─────────────
+mp4_path = os.path.join(RUN_DIR, 'chicago_sim.mp4')
+print(f'\nRendering {len(frames)} frames at {FPS} fps -> {mp4_path} ...')
 ani = FuncAnimation(fig, update, frames=len(frames),
                     interval=1000 // FPS, blit=True)
-ani.save('chicago_sim.gif', writer=PillowWriter(fps=FPS))
-print('Saved: chicago_sim.gif')
+writer = FFMpegWriter(fps=FPS, codec='libx264',
+                      extra_args=['-pix_fmt', 'yuv420p', '-crf', '23'])
+ani.save(mp4_path, writer=writer, dpi=120)
+print(f'Saved: {mp4_path}')
 
-# ── 7. Final-state static image ───────────────────────────────────────
-print('Saving final-state image...')
+# ── 9. Final-state static image ──────────────────────────────────────
+final_png_path = os.path.join(RUN_DIR, 'chicago_sim_final.png')
 update(len(frames) - 1)
-plt.savefig('chicago_sim_final.png', dpi=160, bbox_inches='tight', facecolor='white')
-print('Saved: chicago_sim_final.png')
+plt.savefig(final_png_path, dpi=160, bbox_inches='tight', facecolor='white')
+print(f'Saved: {final_png_path}')
+
+print(f'\nAll outputs for this run are in: {RUN_DIR}')

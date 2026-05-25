@@ -1,30 +1,10 @@
 {
   "permissions": {
     "allow": [
-      "Read(//c/Users/kashy/.claude/projects/c--Users-kashy-OneDrive-Desktop-Research_4-5-2026/memory/**)",
-      "Read(//c/Users/kashy/.claude/projects/**)",
-      "Bash(python main.py)",
-      "Read(//c/Users/kashy/OneDrive/Desktop/**)",
-      "Bash(python -c ' *)",
-      "Bash(python plot_chicago.py)",
-      "Read(//c/Users/kashy/Downloads/**)",
-      "Bash(python plot_opencellid_chicago.py)",
-      "Bash(python plot_road_levels.py)",
-      "Bash(python plot_towers_compare.py)",
-      "Bash(python plot_data_only.py)",
-      "Bash(python plot_fog_cover.py)",
-      "Bash(python sim_chicago.py)",
-      "Bash(python sim/request_types.py)",
-      "Bash(git --version)",
-      "Bash(gh --version)",
-      "Bash(gh auth *)",
-      "Bash(git config *)",
-      "Bash(git init *)",
-      "Bash(git remote *)",
-      "Bash(git add *)"
-    ],
-    "additionalDirectories": [
-      "c:\\Users\\kashy\\.claude\\projects\\c--Users-kashy-OneDrive-Desktop-Research-4-5-2026\\memory"
+      "Bash(./.venv/Scripts/python.exe -c \"import ast; ast.parse\\(open\\('sim_chicago.py'\\).read\\(\\)\\); print\\('sim_chicago.py syntax OK'\\)\")",
+      "Bash(git add *)",
+      "Bash(git commit -m 'Clean up repo to bare-minimum runnable simulation *)",
+      "Bash(git push *)"
     ]
   }
 }

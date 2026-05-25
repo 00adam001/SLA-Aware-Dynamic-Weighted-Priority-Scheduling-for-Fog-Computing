@@ -1,0 +1,6 @@
+imageio-ffmpeg
+matplotlib
+numpy
+osmnx
+pandas
+scipy
