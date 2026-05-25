@@ -1,6 +1,6 @@
-imageio-ffmpeg
-matplotlib
-numpy
-osmnx
-pandas
-scipy
+imageio-ffmpeg==0.6.0
+matplotlib==3.10.8
+numpy==2.4.4
+osmnx==2.1.0
+pandas==3.0.2
+scipy==1.17.1
